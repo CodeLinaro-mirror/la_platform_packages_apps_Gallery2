@@ -18,6 +18,7 @@ android_app {
         "android-support-v7-recyclerview",
         "androidx.recyclerview_recyclerview",
         "androidx.exifinterface_exifinterface",
+        "vendor.qti.hardware.c2pa-V2-java",
     ],
 
     srcs: [
@@ -54,7 +55,6 @@ android_app {
 
     libs: [
         "org.apache.http.legacy.stubs",
-        "vendor.qti.hardware.c2pa-V1-java",
     ],
 
     optional_uses_libs: [

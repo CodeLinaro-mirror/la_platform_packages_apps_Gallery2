@@ -49,6 +49,7 @@ import java.util.Map;
 import vendor.qti.hardware.c2pa.C2PADataType;
 import vendor.qti.hardware.c2pa.C2PADataTypePair;
 import vendor.qti.hardware.c2pa.IC2PA;
+import vendor.qti.hardware.c2pa.IC2PAv2;
 
 import com.truepic.lensverify.data.c2padata.C2PAData;
 import com.google.gson.Gson;
@@ -60,7 +61,7 @@ public class C2paUtil {
     private static Context mContext = null;
     private Map<FileDescriptor, SharedMemory> fd_mem =
             new HashMap<FileDescriptor, SharedMemory>();
-    private static IC2PA mFactoryAidl = null;
+    private static IC2PAv2 mFactoryAidl = null;
     private String mJsonResult;
     private Map<String, byte[]> mThumbnails = new HashMap<>();
     private C2PAStatus mStatus;
@@ -80,10 +81,10 @@ public class C2paUtil {
         try {
             if(mFactoryAidl == null) {
                 Log.d(TAG, "Call C2PA getService");
-                String ISERVICE_INTERFACE = "vendor.qti.hardware.c2pa.IC2PA/default";
+                String ISERVICE_INTERFACE = "vendor.qti.hardware.c2pa.IC2PAv2/default";
                 if (ServiceManager.isDeclared(ISERVICE_INTERFACE)) {
                     IBinder binder = ServiceManager.waitForService(ISERVICE_INTERFACE);
-                    mFactoryAidl = IC2PA.Stub.asInterface(binder);
+                    mFactoryAidl = IC2PAv2.Stub.asInterface(binder);
                     Log.d(TAG, "get C2PA Service successfully");
                 }
             }
@@ -141,10 +142,32 @@ public class C2paUtil {
             Log.d(TAG, "parseOutputParams outputParams = " + outputParams.size());
             for (int iter = 0; iter < outputParams.size(); iter++) {
                 Log.d(TAG, "parseOutputParams pair,ley = " + outputParams.get(iter).key + ",value:" + outputParams.get(iter).value + ",iter:" + iter);
-                if ("VALIDATION_REPORT".equals(outputParams.get(iter).key)) {
-                    Ashmem report = outputParams.get(iter).value.getFdValue();
-                    if (report.size > 0) {
-                        mJsonResult = parseFileDescriptor(report.fd);
+                C2PADataTypePair pair = outputParams.get(iter);
+                if ("VALIDATION_REPORT".equals(pair.key)) {
+                    //value could be string or fd
+                    C2PADataType value = pair.value;
+                    if (value.getTag() == C2PADataType.fdValue) {
+                        Ashmem report = value.getFdValue();
+                        if (report != null && report.size > 0) {
+                            mJsonResult = parseFileDescriptor(report.fd);
+                        }
+                    } else if (value.getTag() == C2PADataType.stringValue) {
+                        final String jsonReport = value.getStringValue();
+                        try {
+                            ParcelFileDescriptor[] pipe =
+                                    ParcelFileDescriptor.createPipe();
+                            try (ParcelFileDescriptor.AutoCloseOutputStream os =
+                                         new ParcelFileDescriptor.AutoCloseOutputStream(
+                                                 pipe[1])) {
+                                os.write(jsonReport.getBytes(
+                                        java.nio.charset.StandardCharsets.UTF_8));
+                            } catch (IOException ex) {
+                                Log.e(TAG, "Failed to write report to pipe", ex);
+                            }
+                            mJsonResult = parseFileDescriptor(pipe[0]);
+                        } catch (IOException e) {
+                            Log.e(TAG, "createPipe failed", e);
+                        }
                     }
                 } else if ("THUMBNAIL_ARRAY".equals(outputParams.get(iter).key)) {
                     String label;
@@ -200,13 +223,20 @@ public class C2paUtil {
             }
             List<C2PADataTypePair> configParams = getInputConfigParams(0);
             List<C2PADataTypePair> outputParams = new ArrayList<C2PADataTypePair>();
+            C2PADataType fdType = new C2PADataType();
+            fdType.setFdValue(ashmem);
+            C2PADataTypePair mediaPair = new C2PADataTypePair();
+            mediaPair.key = "INPUT_MEDIA_FILE";
+            mediaPair.value = fdType;
+            List<C2PADataTypePair> mediaFiles = new ArrayList<C2PADataTypePair>();
+            mediaFiles.add(mediaPair);
             Log.d(TAG,"signC2PA signC2PA now! ashmem size =  " + ashmem.size + ",mFactoryAidl:" + mFactoryAidl);
             if(mFactoryAidl == null){
                 connectC2PAService();
             }
             Log.d(TAG,"start to validate media  " );
             int response =
-                    mFactoryAidl.validateMedia(ashmem, configParams, outputParams);
+                    mFactoryAidl.validateMedia(mediaFiles, configParams, outputParams);
             Log.d(TAG,"validateC2PA response = " + response);
             parseOutputParams(outputParams);
             nativeFreeFd(values[0]);
